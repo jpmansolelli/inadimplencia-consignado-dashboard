@@ -8,8 +8,8 @@ import streamlit as st
 st.set_page_config(page_title="Crédito consignado | Grupo 3", page_icon="📊", layout="wide")
 
 DATA_PATH = Path(__file__).parent / "inadimplencia_consignado.csv"
-PALETTE = {"Em dia": "#1f8a70", "Inadimplente": "#d45c4c"}
-PAYER_PALETTE = {"inss": "#315f86", "federal": "#de9d38", "estadual": "#1f8a70", "municipal": "#d45c4c"}
+PALETTE = {"Em dia": "#AAB8C2", "Inadimplente": "#D45C4C"}
+PAYER_PALETTE = {"federal": "#D9A12E", "inss": "#315F86", "estadual": "#2E8B65", "municipal": "#8056A8"}
 
 
 @st.cache_data
@@ -80,20 +80,31 @@ st.divider()
 
 st.header("Pergunta 1 · Como a inadimplência varia ao longo do tempo?")
 monthly = filtered.groupby("ano_mes", as_index=False).agg(contratos=("id_contrato", "count"), taxa=("inadimplente", "mean"))
-fig = px.line(monthly, x="ano_mes", y="taxa", markers=True, title="Taxa de inadimplência por mês de contratação", hover_data={"contratos": ":,", "taxa": ":.2%", "ano_mes": "|%b/%Y"},
+fig = px.line(monthly, x="ano_mes", y="taxa", markers=True, title="1 · Taxa de inadimplência por mês de contratação", hover_data={"contratos": ":,", "taxa": ":.2%", "ano_mes": "|%b/%Y"},
               labels={"ano_mes": "Mês de contratação", "taxa": "Taxa de inadimplência", "contratos": "Contratos"})
 fig.update_traces(line_color="#315f86", marker_color="#315f86", line_width=3)
 fig.update_yaxes(tickformat=".0%", title="Contratos inadimplentes (%)")
 fig.update_layout(margin=dict(l=10, r=10, t=55, b=10), hovermode="x unified")
 st.plotly_chart(fig, use_container_width=True)
-st.info("Acompanhe a linha mensal e o volume de contratos no hover. As taxas oscilam entre as coortes; o recorte de jun/2025 registra 5,79% no conjunto completo.")
+yearly = filtered.assign(ano=filtered["data_contratacao"].dt.year).groupby("ano")["inadimplente"].mean()
+yearly_text = " · ".join(f"{ano}: {valor:.2%}".replace(".", ",") for ano, valor in yearly.items())
+lowest_month = monthly.loc[monthly["taxa"].idxmin()]
+highest_month = monthly.loc[monthly["taxa"].idxmax()]
+lowest_rate_text = f"{lowest_month['taxa']:.2%}".replace(".", ",")
+highest_rate_text = f"{highest_month['taxa']:.2%}".replace(".", ",")
+st.info(
+    f"No recorte atual, a menor taxa mensal foi {lowest_rate_text} "
+    f"({lowest_month['ano_mes']:%m/%Y}) e a maior foi {highest_rate_text} "
+    f"({highest_month['ano_mes']:%m/%Y}). Taxas anuais: {yearly_text}. "
+    "O último ano da série é parcial (jan-jun/2025)."
+)
 
 left, right = st.columns(2)
 with left:
     st.header("Pergunta 2 · Quais grupos apresentam taxas diferentes?")
     payer = filtered.groupby("orgao_pagador", as_index=False).agg(contratos=("id_contrato", "count"), taxa=("inadimplente", "mean"))
     payer = payer.sort_values("taxa", ascending=True)
-    fig2 = px.bar(payer, x="taxa", y="orgao_pagador", orientation="h", title="Taxa de inadimplência por órgão pagador", text=payer["taxa"].map(lambda x: f"{x:.1%}"),
+    fig2 = px.bar(payer, x="taxa", y="orgao_pagador", orientation="h", title="2 · Taxa de inadimplência por órgão pagador", text=payer["taxa"].map(lambda x: f"{x:.1%}"),
                   hover_data={"contratos": ":,", "taxa": ":.2%"}, labels={"orgao_pagador": "Órgão pagador", "taxa": "Taxa de inadimplência", "contratos": "Contratos"}, color_discrete_sequence=["#477da5"])
     fig2.update_xaxes(tickformat=".0%", title="Contratos inadimplentes (%)")
     fig2.update_layout(margin=dict(l=5, r=10, t=55, b=10), showlegend=False)
@@ -103,7 +114,7 @@ with left:
 with right:
     st.subheader("Taxa por canal e órgão pagador")
     by_channel = filtered.groupby(["canal_contratacao", "orgao_pagador"], as_index=False).agg(contratos=("id_contrato", "count"), taxa=("inadimplente", "mean"))
-    fig3 = px.bar(by_channel, x="canal_contratacao", y="taxa", color="orgao_pagador", barmode="group", title="Taxa por canal e órgão pagador",
+    fig3 = px.bar(by_channel, x="canal_contratacao", y="taxa", color="orgao_pagador", barmode="group", title="3 · Taxa por canal e órgão pagador",
                   hover_data={"contratos": ":,", "taxa": ":.2%"}, labels={"canal_contratacao": "Canal", "taxa": "Taxa de inadimplência", "orgao_pagador": "Órgão pagador", "contratos": "Contratos"},
                   color_discrete_map=PAYER_PALETTE)
     fig3.update_yaxes(tickformat=".0%", title="Contratos inadimplentes (%)")
@@ -116,31 +127,62 @@ left, right = st.columns(2)
 with left:
     score_plot = filtered.copy()
     score_plot["status"] = pd.Categorical(score_plot["status"], ["Em dia", "Inadimplente"], ordered=True)
-    fig4 = px.box(score_plot, x="status", y="score_credito", color="status", points=False, title="Score de crédito por situação do contrato", color_discrete_map=PALETTE,
+    fig4 = px.box(score_plot, x="status", y="score_credito", color="status", points=False, title="4 · Score de crédito por situação do contrato", color_discrete_map=PALETTE,
                   labels={"status": "Situação", "score_credito": "Score de crédito (pontos)"})
     fig4.update_layout(margin=dict(l=5, r=10, t=55, b=10), showlegend=False)
     st.plotly_chart(fig4, use_container_width=True)
-    st.caption("Distribuição do score de crédito segundo a situação do contrato.")
+    medians = score_plot.groupby("status", observed=True)["score_credito"].median()
+    median_bad = medians.get("Inadimplente")
+    median_ok = medians.get("Em dia")
+    median_bad_text = f"{median_bad:.0f}" if pd.notna(median_bad) else "n/d"
+    median_ok_text = f"{median_ok:.0f}" if pd.notna(median_ok) else "n/d"
+    st.caption(f"Mediana do score: {median_bad_text} entre inadimplentes e {median_ok_text} em dia; as distribuições se sobrepõem.")
 
 with right:
     sample = filtered.sample(min(3500, len(filtered)), random_state=27) if len(filtered) > 3500 else filtered
-    fig5 = px.scatter(sample, x="comprometimento_renda", y="valor_emprestado", color="status", opacity=0.48, title="Valor emprestado versus comprometimento da renda",
+    fig5 = px.scatter(sample, x="comprometimento_renda", y="valor_emprestado", color="status", opacity=0.48, title="5 · Valor emprestado versus comprometimento da renda",
                       color_discrete_map=PALETTE, hover_data=["uf", "orgao_pagador", "canal_contratacao", "score_credito", "num_emprestimos_ativos"],
                       labels={"comprometimento_renda": "Parcela / renda (%)", "valor_emprestado": "Valor emprestado (R$)", "status": "Situação"})
-    fig5.update_xaxes(tickformat=".0%")
+    fig5.update_xaxes(tickformat=".0%", title="Parcela / renda (%)")
+    fig5.update_yaxes(type="log", title="Valor emprestado (R$; escala logarítmica)")
+    fig5.add_vline(
+        x=0.35, line_dash="dash", line_color="#D45C4C", line_width=2,
+        annotation_text="Limite consignável: 35%", annotation_position="top right",
+    )
     fig5.update_layout(margin=dict(l=5, r=10, t=55, b=10), legend_title="Situação")
     st.plotly_chart(fig5, use_container_width=True)
-    st.caption("Cada ponto representa um contrato; a visualização limita a amostra a 3.500 pontos para facilitar a leitura.")
+    st.caption("Cada ponto representa um contrato (amostra fixa de até 3.500). A escala do valor emprestado é logarítmica; a linha tracejada marca 35% de comprometimento da renda.")
 
 score_bins = pd.cut(filtered["score_credito"], [0, 400, 550, 700, 850, 1000], include_lowest=True,
                     labels=["0–400", "401–550", "551–700", "701–850", "851–1000"])
 score_rates = filtered.assign(faixa_score=score_bins).groupby("faixa_score", observed=False, as_index=False).agg(contratos=("id_contrato", "count"), taxa=("inadimplente", "mean"))
-fig6 = px.bar(score_rates, x="faixa_score", y="taxa", title="Taxa de inadimplência por faixa de score", text=score_rates["taxa"].map(lambda x: f"{x:.1%}" if pd.notna(x) else ""),
-              hover_data={"contratos": ":,", "taxa": ":.2%"}, labels={"faixa_score": "Score (pontos)", "taxa": "Taxa de inadimplência", "contratos": "Contratos"}, color_discrete_sequence=["#de9d38"])
-fig6.update_yaxes(tickformat=".0%", title="Contratos inadimplentes (%)")
-fig6.update_layout(margin=dict(l=5, r=10, t=55, b=10), showlegend=False)
-st.plotly_chart(fig6, use_container_width=True)
-st.info("No conjunto completo, as faixas de score mais baixas concentram taxas maiores: 10,07% até 400 pontos, contra 1,17% entre 851 e 1.000 pontos. Associação descritiva não demonstra causalidade.")
+loans_bins = filtered["num_emprestimos_ativos"].map(lambda n: "4 ou mais" if n >= 4 else str(int(n)))
+loan_order = ["0", "1", "2", "3", "4 ou mais"]
+loan_rates = (
+    filtered.assign(faixa_emprestimos=pd.Categorical(loans_bins, categories=loan_order, ordered=True))
+    .groupby("faixa_emprestimos", observed=False, as_index=False)
+    .agg(contratos=("id_contrato", "count"), taxa=("inadimplente", "mean"))
+)
+
+left, right = st.columns(2)
+with left:
+    fig6 = px.bar(score_rates, x="faixa_score", y="taxa", title="6 · Taxa de inadimplência por faixa de score", text=score_rates["taxa"].map(lambda x: f"{x:.1%}" if pd.notna(x) else ""),
+                  hover_data={"contratos": ":,", "taxa": ":.2%"}, labels={"faixa_score": "Score (pontos)", "taxa": "Taxa de inadimplência", "contratos": "Contratos"}, color_discrete_sequence=["#477DA5"])
+    fig6.update_yaxes(tickformat=".0%", title="Contratos inadimplentes (%)")
+    fig6.update_layout(margin=dict(l=5, r=10, t=55, b=10), showlegend=False)
+    st.plotly_chart(fig6, use_container_width=True)
+
+with right:
+    fig7 = px.bar(loan_rates, x="faixa_emprestimos", y="taxa", title="7 · Taxa de inadimplência por outros empréstimos ativos",
+                  text=loan_rates["taxa"].map(lambda x: f"{x:.1%}" if pd.notna(x) else ""),
+                  hover_data={"contratos": ":,", "taxa": ":.2%"},
+                  labels={"faixa_emprestimos": "Outros empréstimos ativos (quantidade)", "taxa": "Taxa de inadimplência", "contratos": "Contratos"},
+                  color_discrete_sequence=["#477DA5"])
+    fig7.update_yaxes(tickformat=".0%", title="Contratos inadimplentes (%)")
+    fig7.update_layout(margin=dict(l=5, r=10, t=55, b=10), showlegend=False)
+    st.plotly_chart(fig7, use_container_width=True)
+
+st.info("No conjunto completo, a taxa é 10,07% para score até 400 e 1,17% entre 851 e 1.000. Para outros empréstimos ativos, vai de 2,66% sem empréstimos a 10,23% com quatro ou mais. Associação descritiva não demonstra causalidade.")
 
 st.divider()
 st.header("Resumo por categoria")
@@ -152,6 +194,7 @@ summary = filtered.groupby("orgao_pagador", as_index=False).agg(
     score_medio=("score_credito", "mean"),
     parcela_media=("valor_parcela", "mean"),
 )
+summary = summary.sort_values("taxa_inadimplencia", ascending=False)
 summary["taxa_inadimplencia"] = summary["taxa_inadimplencia"].map(lambda x: f"{x:.2%}")
 for col in ["emprestimo_medio", "parcela_media"]:
     summary[col] = summary[col].map(lambda x: f"R$ {x:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
